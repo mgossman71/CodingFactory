@@ -676,7 +676,7 @@ async def _generate_artifacts(ctx: DiscoveryContext, session: Session, project: 
             (
                 "brand-and-copy.md",
                 "Brand & Copy",
-                "Write the brand & copy document in markdown: business name; tone of voice; brand do's and "
+                "Write the brand & copy document in markdown (under 1500 words): business name; tone of voice; brand do's and "
                 "don'ts; then the copy deck the implementer must use VERBATIM — hero headline, hero subhead, "
                 "section headings, CTA labels, contact/pricing lines. If the user never gave brand inputs, "
                 "invent a coherent set and mark it as a proposal for approval.",
@@ -684,27 +684,38 @@ async def _generate_artifacts(ctx: DiscoveryContext, session: Session, project: 
             (
                 "quality-rubric.md",
                 "Quality Rubric",
-                "Write the quality rubric in markdown: a self-review checklist of explicitly NON-automatable "
+                "Write the quality rubric in markdown (under 900 words): a self-review checklist of explicitly NON-automatable "
                 "criteria a human judges from screenshots — premium feel per the design spec, genre "
                 "expectations met (imagery-rich cards, strong hero), no default-framework-styled elements, "
                 "WCAG AA contrast, fluid feel at 320/768/1280, no unstyled native elements above the fold, "
                 "approved copy used verbatim. One checkbox item per criterion, concrete enough to judge.",
             ),
         ]
+        # D-048: each document is written with the earlier ones in view. Written
+        # blind, the rubric invented its own palette and contradicted the brand.
+        written = ""
         for slug, title, instruction in design_prompts:
+            consistency = (
+                f"\n\nDESIGN DOCUMENTS ALREADY WRITTEN (binding):\n{written}\n\n"
+                "Stay consistent with these documents. Refer to their values by name; never "
+                "restate, change, or add to their colours, typography, or copy."
+                if written
+                else ""
+            )
             doc = await chat_json(
                 ctx.llm,
                 [
                     {"role": "system", "content": DESIGNER_SYSTEM},
                     {
                         "role": "user",
-                        "content": f"PROJECT IDEA:\n{project.idea}\n\nDISCUSSION:\n{discussion}\n\n{instruction}" + revise + decisions,
+                        "content": f"PROJECT IDEA:\n{project.idea}\n\nDISCUSSION:\n{discussion}{consistency}\n\n{instruction}" + revise + decisions,
                     },
                 ],
                 DocumentOut,
                 repair_attempts=repair,
             )
             save_artifact(session, project.id, slug, title, doc.markdown, "designer")
+            written += f"\n\n## {slug}\n\n{doc.markdown}"
 
     arch = await chat_json(
         ctx.llm,

@@ -284,6 +284,12 @@ tool now plans and emits a single deterministic **build handoff prompt**
       pinned opencode@2.3.2), compose with healthcheck/volumes/restart,
       entrypoint pins OpenCode to the same LLM (D-010).
 
+### Build bundle (D-048)
+- [x] Split handoff: starter prompt, one file per task, specs split and indexed,
+      progress + verification checklists (`GET /projects/{id}/handoff/bundle`,
+      `/handoff/start`); size warning on the single prompt; planner reads every
+      acceptance criterion; design documents written in view of each other.
+
 ### Hardening found via live runs (all fixed)
 - [x] SPA deep-link 404: history fallback + router Links (test added)
 - [x] Entrypoint heredoc escaping: OpenCode provider model key literal

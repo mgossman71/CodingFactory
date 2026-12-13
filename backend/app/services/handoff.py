@@ -129,7 +129,7 @@ def topological_order(tasks: list[Task]) -> list[Task]:
     return ordered
 
 
-def _task_label(t: Task, project: Project, superseded: dict[int, list[int]]) -> str:
+def task_label(t: Task, project: Project, superseded: dict[int, list[int]]) -> str:
     """D-024: what a builder should do with this task, for change-request
     iterations (empty for the first whole-plan iteration)."""
     if not project.iteration:
@@ -183,7 +183,7 @@ def generate_handoff(session: Session, project: Project) -> str:
         lines += ["(no tasks)", ""]
     for t in ordered:
         deps = ", ".join(f"#{d}" for d in t.dependencies) if t.dependencies else "none"
-        label = _task_label(t, project, superseded)
+        label = task_label(t, project, superseded)
         brackets = f"[{t.category}]" + (f" · {label}" if label else "")
         lines += [f"### Task {t.number}: {t.title} _{brackets}_", ""]
         lines += [f"**Depends on:** {deps}", ""]

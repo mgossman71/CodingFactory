@@ -2,9 +2,15 @@ import { useEffect, useState } from "react";
 import { api, ProjectState } from "../api";
 import { copyText } from "../clipboard";
 
+/** Above this the single document is likely to strain a local model. */
+const LARGE_PROMPT_BYTES = 80_000;
+
+type CopyTarget = "start" | "full";
+
 /**
- * The final deliverable: a single build prompt the operator copies or downloads
- * and hands to a more capable coding agent to do the build + test phases.
+ * The final deliverable, in two forms: a bundle of small files plus a short
+ * starter prompt (one step per agent session, D-048), or everything in a single
+ * document for agents with a large context window.
  */
 export default function HandoffTab({
   projectId,
@@ -17,19 +23,31 @@ export default function HandoffTab({
 }) {
   const [prompt, setPrompt] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const [copied, setCopied] = useState(false);
+  // Loaded up front, not on click: browsers only allow a clipboard write
+  // directly inside the click, not after a network round trip.
+  const [start, setStart] = useState<string | null>(null);
+  const [startError, setStartError] = useState("");
+  const [copied, setCopied] = useState<CopyTarget | null>(null);
   const [copyError, setCopyError] = useState("");
 
   useEffect(() => {
     if (state !== "COMPLETED") return;
+    let live = true;
+    setPrompt(null);
+    setStart(null);
     setError("");
+    setStartError("");
     api
       .handoffText(projectId)
-      .then(setPrompt)
-      .catch((e) => {
-        setPrompt(null);
-        setError(String(e));
-      });
+      .then((text) => live && setPrompt(text))
+      .catch((e) => live && setError(String(e)));
+    api
+      .bundleStartText(projectId)
+      .then((text) => live && setStart(text))
+      .catch((e) => live && setStartError(String(e)));
+    return () => {
+      live = false;
+    };
   }, [projectId, state, version]);
 
   if (state !== "COMPLETED")
@@ -39,47 +57,78 @@ export default function HandoffTab({
       </p>
     );
 
-  if (error) return <p className="text-sm text-red-400">Could not load the handoff prompt: {error}</p>;
-  if (prompt === null) return <p className="text-sm text-slate-500">Generating the build prompt…</p>;
-
-  async function copy() {
+  async function copy(target: CopyTarget, text: string) {
     // copyText() has a fallback for insecure origins (http://<host>:8000),
     // where browsers disable navigator.clipboard entirely.
-    if (await copyText(prompt ?? "")) {
-      setCopied(true);
+    if (await copyText(text)) {
+      setCopied(target);
       setCopyError("");
-      window.setTimeout(() => setCopied(false), 1500);
+      window.setTimeout(() => setCopied(null), 1500);
     } else {
-      setCopyError("clipboard blocked by the browser over plain HTTP — use Download .md instead");
+      setCopyError("Your browser blocked clipboard access over plain HTTP. Use the downloads instead; the starter prompt is START-HERE.md in the bundle.");
     }
   }
 
+  const bytes = prompt === null ? 0 : new TextEncoder().encode(prompt).length;
+  const primary = "text-sm rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-3 py-1 font-medium";
+  const secondary = "text-sm rounded border border-slate-700 text-slate-300 hover:bg-slate-800 px-3 py-1";
+
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="text-sm font-semibold text-emerald-300">Build handoff prompt</h3>
-        <span className="text-xs text-slate-400">
-          Copy this into a coding agent (or download it) to run the build & test phases.
-        </span>
-        <div className="ml-auto flex gap-2">
-          <button
-            onClick={copy}
-            className="text-sm rounded bg-emerald-600 hover:bg-emerald-500 px-3 py-1 font-medium"
-          >
-            {copied ? "Copied" : "Copy to clipboard"}
-          </button>
-          <a
-            href={api.handoffUrl(projectId)}
-            className="text-sm rounded border border-slate-700 text-slate-300 hover:bg-slate-800 px-3 py-1"
-          >
-            Download .md
+    <div className="space-y-6">
+      <section className="space-y-3">
+        <h3 className="text-sm font-semibold text-emerald-300">Build bundle</h3>
+        <ol className="list-decimal pl-5 text-sm text-slate-400 space-y-1">
+          <li>
+            Unzip the bundle in the repository your coding agent will work in. If it has a{" "}
+            <code>handoff/</code> folder from an earlier build, delete that first.
+          </li>
+          <li>
+            Paste the starter prompt into a fresh agent session. It does one step and stops; repeat in a new session
+            until every step is ticked.
+          </li>
+        </ol>
+        <div className="flex flex-wrap gap-2">
+          <a href={api.bundleUrl(projectId)} className={primary}>
+            Download bundle (.zip)
           </a>
+          <button onClick={() => copy("start", start ?? "")} disabled={start === null} className={primary}>
+            {copied === "start" ? "Copied" : "Copy starter prompt"}
+          </button>
         </div>
-      </div>
-      <pre className="whitespace-pre-wrap break-words rounded bg-slate-950 border border-slate-800 p-4 font-mono text-xs leading-relaxed max-h-[70vh] overflow-y-auto">
-        {prompt}
-      </pre>
-      {copyError && <p className="text-sm text-red-400">{copyError}</p>}
+        {startError && <p className="text-sm text-red-400">Could not load the starter prompt: {startError}</p>}
+        {copyError && <p className="text-sm text-red-400">{copyError}</p>}
+      </section>
+
+      <section className="space-y-3 border-t border-slate-800 pt-4">
+        <h3 className="text-sm font-semibold text-slate-300">Everything in one prompt</h3>
+        {error ? (
+          <p className="text-sm text-red-400">Could not load the handoff prompt: {error}</p>
+        ) : prompt === null ? (
+          <p className="text-sm text-slate-500">Loading the build prompt…</p>
+        ) : (
+          <>
+            <p className="text-sm text-slate-400">
+              {Math.round(bytes / 1000)} KB, roughly {Math.max(1, Math.round(prompt.length / 4000))}k tokens.
+            </p>
+            {bytes > LARGE_PROMPT_BYTES && (
+              <p role="alert" className="text-sm text-amber-300">
+                This is large enough to overload a local model. Use the bundle instead.
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <button onClick={() => copy("full", prompt)} className={secondary}>
+                {copied === "full" ? "Copied" : "Copy full prompt"}
+              </button>
+              <a href={api.handoffUrl(projectId)} className={secondary}>
+                Download .md
+              </a>
+            </div>
+            <pre className="whitespace-pre-wrap break-words rounded bg-slate-950 border border-slate-800 p-4 font-mono text-xs leading-relaxed max-h-[70vh] overflow-y-auto">
+              {prompt}
+            </pre>
+          </>
+        )}
+      </section>
     </div>
   );
 }

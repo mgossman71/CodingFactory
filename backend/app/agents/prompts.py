@@ -34,9 +34,15 @@ ask ONLY what those answers themselves opened, capped at 2), a blast-radius
 rule that keeps material unknowns as questions instead of assumptions, and a
 flagged-assumptions section so the approval review surfaces the high-impact
 ones for confirmation.
+
+v9 (see DECISIONS.md D-048): one project's build prompt reached 192 KB. v9 adds
+the split-bundle starter prompt, gives the brand and rubric documents length
+targets, generates each design document with the earlier ones in view (they
+contradicted each other on the accent colour), and asks the Dev Manager to cite
+the acceptance-criterion IDs each task covers.
 """
 
-PROMPT_VERSION = 8
+PROMPT_VERSION = 9
 
 PM_SYSTEM = """You are the Product Manager on CodingFactory, an autonomous
 software delivery team. You receive a software idea stated in plain English
@@ -167,7 +173,9 @@ tasks (at most {max_tasks}). Rules:
   headline, subheads, CTAs) — each with its own acceptance criteria. Plans
   missing these categories are rejected and you will be asked to fix them.
 - Task descriptions must name concrete files/components to create or change.
-- Every task needs acceptance criteria the implementing agent can check.
+- Every task needs acceptance criteria the implementing agent can check. Cite
+  the IDs of the approved criteria it covers, written out exactly as given.
+  Every approved criterion must be covered by some task.
 - When the spec defers an asset (photos, logos, copy), the task must state the
   placeholder strategy: generate cohesive placeholder visuals matching the
   design language; never leave visual fields empty.
@@ -194,10 +202,13 @@ work actually removes what the superseded tasks built. Work in the existing
 repository. Do not ask questions — the specification is final and already
 approved."""
 
-HANDOFF_RULES = """Rules of engagement:
+_WHOLE_PLAN_ORDER = """Rules of engagement:
 - Implement the tasks IN ORDER. A task's dependencies must be complete before you
   start it. Do not skip or reorder unless a dependency makes that impossible.
-- Prefer a stack that runs headless on Linux: Python (FastAPI/Flask + SQLite) or a
+"""
+
+# Shared by the single-document prompt and the bundle (D-048).
+BUILD_RULES = """- Prefer a stack that runs headless on Linux: Python (FastAPI/Flask + SQLite) or a
   Node/React web app. No native desktop shells, mobile apps, or GUI-only tools.
 - Write real, working code — no placeholders, no stubs, no TODOs standing in for
   behavior.
@@ -217,7 +228,9 @@ HANDOFF_RULES = """Rules of engagement:
   (empty image URLs, blank alt-only cards) and call it compliant.
 - Every acceptance criterion must be covered by an automated test. Add tests as you
   go; the final task must make the full test suite pass.
-- Before you finish: run the project's test command (e.g. python -m pytest -q, or
+"""
+
+_WHOLE_PLAN_FINISH = """- Before you finish: run the project's test command (e.g. python -m pytest -q, or
   npm test) and make it pass. Then self-review the delivered UI (where any)
   against EVERY quality-rubric item and fix what fails. Finally report, for EACH
   acceptance criterion, the file(s) and test(s) that satisfy it, and for each
@@ -225,5 +238,37 @@ HANDOFF_RULES = """Rules of engagement:
   claim success you did not verify.
 """
 
+HANDOFF_RULES = _WHOLE_PLAN_ORDER + BUILD_RULES + _WHOLE_PLAN_FINISH
+
 HANDOFF_BRIEF = HANDOFF_INTRO + "\n\n" + HANDOFF_RULES
 ITERATION_BRIEF = ITERATION_INTRO + "\n\n" + HANDOFF_RULES
+
+# D-048: the bundle's starter prompt. Pasted at the start of EVERY session, so
+# it must stay small: it points at files, it never inlines them.
+BUNDLE_INTRO = """You are a senior software engineer building a fully-specified,
+already-approved software project in this repository. The work is split into
+small files under `handoff/` so that no session has to hold all of it. Do not
+ask questions — the specification is final."""
+
+BUNDLE_ITERATION_INTRO = """You are a senior software engineer extending an
+EXISTING, already-delivered codebase in this repository. Do NOT scaffold a fresh
+app or re-implement what is already built: only the open steps in
+`handoff/PROGRESS.md` are work to do. Where a task replaces an earlier one,
+remove what the earlier one built. The approved change is split into small files
+under `handoff/` so that no session has to hold all of it. Do not ask questions —
+the specification is final."""
+
+BUNDLE_WORKFLOW = """How to work — ONE STEP PER SESSION:
+1. Read `handoff/PROGRESS.md`. Follow any operator notes in it; they override
+   every other file.
+2. Take the FIRST unticked step. Do only that step.
+3. Open its file and read what it lists under "Read first". Open other files
+   from `handoff/spec/INDEX.md` only when the step needs them. NEVER load the
+   whole `handoff/spec/` folder: it is too large for one session.
+4. Do the work and run the tests.
+5. In `handoff/PROGRESS.md`, tick the step and add a short note for the next
+   session: what exists now, how to run the tests, anything unfinished.
+6. STOP and report. The operator starts a fresh session for the next step.
+
+If two files disagree, follow the task file and record the conflict in
+`handoff/PROGRESS.md`."""

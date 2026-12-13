@@ -44,8 +44,18 @@ Full design rationale in `goal.md`; the original maximal spec is `goal-full.md`.
    tasks. CodingFactory then assembles a **build handoff prompt** — the approved
    specs + the ordered task list + a build/test brief — and the project is
    COMPLETED.
-6. Open the **Build prompt** tab: copy it to your clipboard or download it as a
-   `.md` file, and hand it to any capable coding agent to do the build + tests.
+6. Open the **Build prompt** tab and hand the build to any coding agent that can
+   read files in its working directory:
+   - **Download bundle (.zip)** and unzip it in the target repository (for a
+     change request, delete the old `handoff/` folder first).
+   - **Copy starter prompt** and paste it into a fresh agent session. The agent
+     does the next open step in `handoff/PROGRESS.md`, then stops. Repeat with a
+     new session per step, so the context never grows with the project.
+   - To correct or decide something mid-build, write it under *Operator notes*
+     in `handoff/PROGRESS.md`; it overrides every other file.
+
+   The whole build is also available as one document, for agents with a large
+   context window. The tab shows its size and warns when it is big.
 
 To change your mind later, submit a **change request**: it re-enters discovery
 for a delta cycle, you re-approve, and a fresh handoff prompt (version 2, 3, …)
@@ -88,7 +98,7 @@ Backup from host: `docker compose cp app:/app/data/codingfactory.db ./backup.db`
 ## Testing
 
 ```bash
-cd backend && .venv/bin/python -m pytest        # 99 tests, no network needed
+cd backend && .venv/bin/python -m pytest        # no network needed
 cd frontend && npm test                          # vitest
 ./scripts/live_smoke.sh                          # optional: real-LLM discovery smoke
 ```

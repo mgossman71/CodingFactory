@@ -157,6 +157,11 @@ export const api = {
   handoffText: (id: string) =>
     fetch(`/api/projects/${id}/handoff`).then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status))))),
   handoffUrl: (id: string) => `/api/projects/${id}/handoff`,
+  bundleStartText: (id: string) =>
+    fetch(`/api/projects/${id}/handoff/start`).then((r) =>
+      r.ok ? r.text() : Promise.reject(new Error(String(r.status))),
+    ),
+  bundleUrl: (id: string) => `/api/projects/${id}/handoff/bundle`,
   events: (id: string, afterId = 0) => req<ActivityEvent[]>(`/api/projects/${id}/events?after_id=${afterId}`),
   feedback: (id: string, content: string) =>
     req<Project>(`/api/projects/${id}/feedback`, { method: "POST", body: JSON.stringify({ content }) }),

@@ -107,3 +107,30 @@ async def test_plan_project_rejects_bad_plan_without_persisting(tmp_path):
         await plan_project(sessions, llm, bus, settings, pid)
     with sessions() as s:
         assert s.query(Task).filter_by(project_id=pid).count() == 0
+
+
+async def test_planner_sees_every_criterion_and_is_told_about_cuts(tmp_path):
+    """D-048: criteria past the per-document cap used to vanish silently."""
+    import json
+
+    from app.models import Project, ProjectState
+    from app.services.discovery import save_artifact
+
+    engine = make_engine(f"sqlite:///{tmp_path}/p.db")
+    Base.metadata.create_all(engine)
+    sessions = make_session_factory(engine)
+    criteria = [{"id": f"AC-{n}", "story_id": "S1", "criterion": f"criterion {n} " + "x" * 200} for n in range(100)]
+    with sessions() as s:
+        project = Project(name="p", idea="i", state=ProjectState.PLANNING, user_facing=False)
+        s.add(project)
+        s.flush()
+        save_artifact(s, project.id, "acceptance-criteria.json", "AC", json.dumps(criteria), "product-manager")
+        save_artifact(s, project.id, "architecture.md", "A", "a" * 9000, "architect")
+        s.commit()
+        pid = project.id
+
+    llm = MockLLM(replies=[PLAN_TWO_TASKS])
+    await plan_project(sessions, llm, EventBus(), Settings(_env_file=None), pid)
+    prompt = "\n".join(m["content"] for m in llm.calls[0])
+    assert all(f"**AC-{n}**" in prompt for n in range(100))
+    assert "architecture.md is cut here: 1000 more characters" in prompt

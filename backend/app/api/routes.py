@@ -3,7 +3,7 @@
 from collections.abc import Iterator
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -19,6 +19,7 @@ from ..models import (
     Task,
     WorkflowEvent,
 )
+from ..services.bundle import START_FILE, build_bundle, zip_bundle
 from ..services.discovery import add_message
 from ..services.handoff import HANDOFF_SLUG, current_content
 from ..services.review import build_review, current_rows
@@ -531,6 +532,31 @@ def get_handoff(project_id: str, request: Request, session: Session = Depends(ge
         content,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+def _bundle_files(session: Session, project_id: str) -> dict[str, str]:
+    """D-048: built on request, so projects completed earlier have one too.
+    COMPLETED only: mid-change there is no approved spec + plan to split."""
+    project = _get_project(session, project_id)
+    if project.state != ProjectState.COMPLETED:
+        raise HTTPException(409, "the build bundle is available once the project is COMPLETED")
+    return build_bundle(session, project)
+
+
+@router.get("/projects/{project_id}/handoff/bundle")
+def get_handoff_bundle(project_id: str, session: Session = Depends(get_db)):
+    """The build as a zip of small files, to unpack in the target repository."""
+    return Response(
+        zip_bundle(_bundle_files(session, project_id)),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{project_id}-build-bundle.zip"'},
+    )
+
+
+@router.get("/projects/{project_id}/handoff/start", response_class=PlainTextResponse)
+def get_handoff_start(project_id: str, session: Session = Depends(get_db)):
+    """The bundle's starter prompt, for pasting into a fresh agent session."""
+    return PlainTextResponse(_bundle_files(session, project_id)[START_FILE])
 
 
 @router.get("/projects/{project_id}/events", response_model=list[EventOut])

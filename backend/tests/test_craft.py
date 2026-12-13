@@ -98,6 +98,14 @@ def test_user_facing_pipeline(env):
     slugs = {a["slug"] for a in env.client.get(f"/api/projects/{pid}/artifacts").json()}
     assert {"design-spec.md", "brand-and-copy.md", "quality-rubric.md"} <= slugs
 
+    # D-048: each design document is written with the earlier ones in view.
+    brand, rubric = (
+        next(m["content"] for c in env.llm.calls for m in c if f"Write the {doc}" in m["content"])
+        for doc in ("brand & copy document", "quality rubric")
+    )
+    assert "#7C3AED" in brand and "Built To Win" not in brand
+    assert "#7C3AED" in rubric and "Built To Win" in rubric
+
     # Terse answer ("yes") gets an explicit interpretation at the approval gate.
     open_q = env.client.get(f"/api/projects/{pid}/artifacts/open-questions.md").json()
     assert "Interpreted answers" in open_q[0]["content"]

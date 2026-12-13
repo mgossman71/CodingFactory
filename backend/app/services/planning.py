@@ -11,6 +11,7 @@ from ..config import Settings
 from ..llm.gateway import LLMClient
 from ..llm.structured import chat_json
 from ..models import Project, ProjectState, Task
+from .bundle import render_criteria
 from .events import EventBus
 from .handoff import approved_specs, superseded_map
 
@@ -20,6 +21,11 @@ logger = logging.getLogger("cf.planning")
 # tasks is rejected once and the Dev Manager is re-asked with explicit feedback.
 _COVERAGE_RETRIES = 1
 _DESIGN_CATEGORIES = {"design", "polish"}
+
+
+# Per-document cap on what the planner reads. Acceptance criteria are exempt
+# (D-048): a plan cannot cover criteria the planner never saw.
+_SPEC_CHARS = 8000
 
 
 class PlanValidationError(Exception):
@@ -95,6 +101,19 @@ def validate_plan(
     return tasks
 
 
+def _planner_spec(slug: str, content: str) -> str:
+    """One spec document as the planner reads it."""
+    if slug == "acceptance-criteria.json":
+        return f"## {slug}\n\n{render_criteria(content)}"
+    if len(content) > _SPEC_CHARS:
+        logger.warning("planner sees only %d of %d characters of %s", _SPEC_CHARS, len(content), slug)
+        content = (
+            f"{content[:_SPEC_CHARS]}\n\n[{slug} is cut here: {len(content) - _SPEC_CHARS} more characters "
+            "are not shown. The builder has the full document; tell the task to read it.]"
+        )
+    return f"## {slug}\n\n{content}"
+
+
 async def plan_project(
     sessions: sessionmaker[Session], llm: LLMClient, bus: EventBus, settings: Settings, project_id: str
 ) -> list[Task]:
@@ -112,7 +131,7 @@ async def plan_project(
             return list(all_tasks)
         existing = [t for t in all_tasks if t.iteration < project.iteration]
         spec_text = "\n\n".join(
-            f"## {slug}\n\n{content[:8000]}" for slug, content in approved_specs(session, project)
+            _planner_spec(slug, content) for slug, content in approved_specs(session, project)
         )
 
         # Category coverage applies to a user-facing product's first, whole plan —

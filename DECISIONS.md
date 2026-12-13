@@ -572,3 +572,29 @@ an answer ("many devices" → sync?) could never be asked at all.
   legacy behavior; conftest's `settings` fixture is indirect-parameterizable
   (default 1 keeps every pre-D-047 reply script valid — watch the race:
   round-2 replies must be queued BEFORE the answer POST).
+
+## D-048 — Build bundle: the handoff as small files, one step per session
+One project's build prompt reached 192 KB (the others: 52-79 KB) and the local
+LLM engine crashed while a coding agent was building from it. The server
+advertises a 262k-token context, so the prompt alone should have fitted; the
+likely cause (not confirmed from its logs) is memory, with a session growing on
+top of a prompt carried through all twelve tasks.
+- `bundle.py` splits the same approved content (D-023 snapshot, D-025 order,
+  D-024 labels) into a starter prompt, `handoff/PROGRESS.md`, one file per task,
+  and specs cut at headings to ~12 KB with an index. Deterministic, built on
+  request, so already-completed projects have one. Nothing is summarized or
+  dropped; text with no heading to cut at stays whole and is marked LARGE.
+- The starter prompt is pasted every session: do the first unticked step, read
+  only what it lists, record progress, stop. Operator notes in PROGRESS.md
+  override every file.
+- Tasks list architecture, design documents by category, and the criteria groups
+  they cite (by ID, ID family, range, or story). Final verification is one step
+  per criteria file; groups no task cites are flagged there.
+- COMPLETED only (409 otherwise): mid-change there is no approved spec + plan.
+- The single document stays, with its size shown and a warning above 80 KB.
+- **The planner read only the first 8,000 characters of each spec**, so that
+  project's plan cited 3 of 19 criteria groups. Criteria now reach it in full;
+  other documents keep the cap, but the cut is logged and stated in the prompt.
+- **Design documents were written blind to each other** and disagreed on the
+  accent colour. Each now sees the earlier ones as binding, and brand/rubric
+  have length targets. Prompt version 8 -> 9.

@@ -1,0 +1,64 @@
+// @vitest-environment jsdom
+/** Build prompt tab: bundle actions, and the size warning on the single prompt (D-048). */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import HandoffTab from "../src/components/HandoffTab";
+import { api } from "../src/api";
+import { copyText } from "../src/clipboard";
+
+vi.mock("../src/api", () => ({
+  api: {
+    handoffText: vi.fn(),
+    bundleStartText: vi.fn(),
+    handoffUrl: (id: string) => `/api/projects/${id}/handoff`,
+    bundleUrl: (id: string) => `/api/projects/${id}/handoff/bundle`,
+  },
+}));
+vi.mock("../src/clipboard", () => ({ copyText: vi.fn() }));
+
+const show = () => render(<HandoffTab projectId="p1" state="COMPLETED" version={1} />);
+
+beforeEach(() => {
+  vi.mocked(api.handoffText).mockResolvedValue("FULL PROMPT");
+  vi.mocked(api.bundleStartText).mockResolvedValue("STARTER");
+  vi.mocked(copyText).mockResolvedValue(true);
+});
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe("HandoffTab", () => {
+  it("offers the bundle download and copies the starter prompt, not the full one", async () => {
+    show();
+    expect(screen.getByText("Download bundle (.zip)").getAttribute("href")).toBe("/api/projects/p1/handoff/bundle");
+    const button = screen.getByText("Copy starter prompt") as HTMLButtonElement;
+    expect(button.disabled).toBe(true); // nothing to copy until it has loaded
+    await waitFor(() => expect(button.disabled).toBe(false));
+    fireEvent.click(button);
+    await screen.findByText("Copied");
+    expect(vi.mocked(copyText).mock.calls).toEqual([["STARTER"]]);
+  });
+
+  it("warns when the single prompt is large", async () => {
+    vi.mocked(api.handoffText).mockResolvedValue("x".repeat(192_000));
+    show();
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Use the bundle instead/);
+    expect(screen.getByText(/192 KB, roughly 48k tokens/)).toBeTruthy();
+  });
+
+  it("does not warn about a small prompt", async () => {
+    show();
+    await screen.findByText("FULL PROMPT");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the single prompt usable when the starter prompt fails to load", async () => {
+    vi.mocked(api.bundleStartText).mockRejectedValue(new Error("500"));
+    show();
+    await screen.findByText(/Could not load the starter prompt/);
+    fireEvent.click(await screen.findByText("Copy full prompt"));
+    await screen.findByText("Copied");
+    expect(vi.mocked(copyText).mock.calls).toEqual([["FULL PROMPT"]]);
+  });
+});
