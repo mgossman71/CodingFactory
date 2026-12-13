@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, ProjectState } from "../api";
 import { copyText } from "../clipboard";
+import HandoffSteps from "./HandoffSteps";
 
 /** Above this the single document is likely to strain a local model. */
 const LARGE_PROMPT_BYTES = 80_000;
@@ -8,9 +9,9 @@ const LARGE_PROMPT_BYTES = 80_000;
 type CopyTarget = "start" | "full";
 
 /**
- * The final deliverable, in two forms: a bundle of small files plus a short
- * starter prompt (one step per agent session, D-048), or everything in a single
- * document for agents with a large context window.
+ * The final deliverable, in three forms (D-048): one self-contained prompt per
+ * step, read and copied here; the same steps as a bundle of files the agent
+ * works through; or everything in a single document.
  */
 export default function HandoffTab({
   projectId,
@@ -77,13 +78,19 @@ export default function HandoffTab({
   }
 
   const bytes = prompt === null ? 0 : new TextEncoder().encode(prompt).length;
-  const primary = "text-sm rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-3 py-1 font-medium";
-  const secondary = "text-sm rounded border border-slate-700 text-slate-300 hover:bg-slate-800 px-3 py-1";
+  const secondary =
+    "text-sm rounded border border-slate-700 text-slate-300 hover:bg-slate-800 disabled:opacity-50 px-3 py-1";
 
   return (
     <div className="space-y-6">
-      <section className="space-y-3">
-        <h3 className="text-sm font-semibold text-emerald-300">Build bundle</h3>
+      <HandoffSteps projectId={projectId} />
+
+      <section className="space-y-3 border-t border-slate-800 pt-4">
+        <h3 className="text-sm font-semibold text-slate-300">Or download the steps as files</h3>
+        <p className="text-sm text-slate-400">
+          Same steps, but the agent reads them from the repository and tracks its own progress, so you paste the same
+          short prompt every time.
+        </p>
         <ol className="list-decimal pl-5 text-sm text-slate-400 space-y-1">
           <li>
             Unzip the bundle in the repository your coding agent will work in. If it has a{" "}
@@ -95,10 +102,10 @@ export default function HandoffTab({
           </li>
         </ol>
         <div className="flex flex-wrap gap-2">
-          <a href={api.bundleUrl(projectId)} className={primary}>
+          <a href={api.bundleUrl(projectId)} className={secondary}>
             Download bundle (.zip)
           </a>
-          <button onClick={() => copy("start", start ?? "")} disabled={start === null} className={primary}>
+          <button onClick={() => copy("start", start ?? "")} disabled={start === null} className={secondary}>
             {copied === "start" ? "Copied" : "Copy starter prompt"}
           </button>
         </div>
@@ -107,7 +114,7 @@ export default function HandoffTab({
       </section>
 
       <section className="space-y-3 border-t border-slate-800 pt-4">
-        <h3 className="text-sm font-semibold text-slate-300">Everything in one prompt</h3>
+        <h3 className="text-sm font-semibold text-slate-300">Or everything in one prompt</h3>
         {prompt === null ? (
           error ? (
             <p className="text-sm text-red-400">Could not load the handoff prompt: {error}</p>
@@ -121,7 +128,7 @@ export default function HandoffTab({
             </p>
             {bytes > LARGE_PROMPT_BYTES && (
               <p role="alert" className="text-sm text-amber-300">
-                This is large enough to overload a local model. Use the bundle instead.
+                This is large enough to overload a local model. Use the steps above instead.
               </p>
             )}
             <div className="flex flex-wrap gap-2">

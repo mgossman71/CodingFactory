@@ -10,6 +10,8 @@ vi.mock("../src/api", () => ({
   api: {
     handoffText: vi.fn(),
     bundleStartText: vi.fn(),
+    handoffSteps: vi.fn(),
+    handoffStepText: vi.fn(),
     handoffUrl: (id: string) => `/api/projects/${id}/handoff`,
     bundleUrl: (id: string) => `/api/projects/${id}/handoff/bundle`,
   },
@@ -21,11 +23,50 @@ const show = () => render(<HandoffTab projectId="p1" state="COMPLETED" version={
 beforeEach(() => {
   vi.mocked(api.handoffText).mockResolvedValue("FULL PROMPT");
   vi.mocked(api.bundleStartText).mockResolvedValue("STARTER");
+  vi.mocked(api.handoffSteps).mockResolvedValue([
+    { number: 1, kind: "build", title: "Task 1: Scaffold", note: "", size: 14_000 },
+    { number: 2, kind: "verify", title: "Check S04-send", note: "no task cites this, look for gaps", size: 5_000 },
+  ]);
+  vi.mocked(api.handoffStepText).mockImplementation(async (_id, n) => `STEP ${n} PROMPT`);
   vi.mocked(copyText).mockResolvedValue(true);
 });
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+});
+
+describe("HandoffTab steps", () => {
+  it("shows and copies a step's prompt in the app, loading it only when opened", async () => {
+    const { rerender } = show();
+    const step = await screen.findByRole("button", { name: /Task 1: Scaffold/ });
+    expect(screen.getByText(/no task cites this/)).toBeTruthy();
+    expect(api.handoffStepText).not.toHaveBeenCalled();
+
+    fireEvent.click(step);
+    const shown = await screen.findByText("STEP 1 PROMPT");
+    fireEvent.click(screen.getByText("Copy step 1"));
+    await screen.findByText("Copied");
+    expect(vi.mocked(copyText).mock.calls).toEqual([["STEP 1 PROMPT"]]);
+
+    // The page's periodic refresh must not disturb what is being read.
+    rerender(<HandoffTab projectId="p1" state="COMPLETED" version={2} />);
+    expect(screen.getByText("STEP 1 PROMPT")).toBe(shown);
+    expect(api.handoffStepText).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(step);
+    expect(screen.queryByText("STEP 1 PROMPT")).toBeNull();
+  });
+
+  it("offers a retry when the steps or a prompt fail to load", async () => {
+    vi.mocked(api.handoffSteps).mockRejectedValueOnce(new Error("502"));
+    vi.mocked(api.handoffStepText).mockRejectedValueOnce(new Error("503"));
+    show();
+    fireEvent.click(await screen.findByText("Try again"));
+    fireEvent.click(await screen.findByRole("button", { name: /Task 1: Scaffold/ }));
+    await screen.findByText(/503/);
+    fireEvent.click(screen.getByText("Try again"));
+    await screen.findByText("STEP 1 PROMPT");
+  });
 });
 
 describe("HandoffTab", () => {
@@ -43,7 +84,7 @@ describe("HandoffTab", () => {
   it("warns when the single prompt is large", async () => {
     vi.mocked(api.handoffText).mockResolvedValue("x".repeat(192_000));
     show();
-    expect((await screen.findByRole("alert")).textContent).toMatch(/Use the bundle instead/);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Use the steps above instead/);
     expect(screen.getByText(/192 KB, roughly 48k tokens/)).toBeTruthy();
   });
 

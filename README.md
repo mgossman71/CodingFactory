@@ -44,8 +44,11 @@ Full design rationale in `goal.md`; the original maximal spec is `goal-full.md`.
    tasks. CodingFactory then assembles a **build handoff prompt** — the approved
    specs + the ordered task list + a build/test brief — and the project is
    COMPLETED.
-6. Open the **Build prompt** tab and hand the build to any coding agent that can
-   read files in its working directory:
+6. Open the **Build prompt** tab. The build is split into steps, each a
+   self-contained prompt: open one, copy it, and paste it into a fresh agent
+   session in the target repository. Go in order, one session per step.
+
+   Or let the agent read the same steps from files:
    - **Download bundle (.zip)** and unzip it in the target repository (for a
      change request, delete the old `handoff/` folder first).
    - **Copy starter prompt** and paste it into a fresh agent session. The agent

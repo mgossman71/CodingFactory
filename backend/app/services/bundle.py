@@ -17,7 +17,16 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..agents.prompts import BUILD_RULES, BUNDLE_INTRO, BUNDLE_ITERATION_INTRO, BUNDLE_WORKFLOW
+from ..agents.prompts import (
+    BUILD_RULES,
+    BUNDLE_INTRO,
+    BUNDLE_ITERATION_INTRO,
+    BUNDLE_WORKFLOW,
+    STEP_FRESH,
+    STEP_INTRO,
+    STEP_ITERATION,
+    STEP_WORKFLOW,
+)
 from ..models import Project, Task
 from .handoff import approved_specs, superseded_map, task_label, topological_order
 
@@ -55,6 +64,16 @@ class CriteriaGroup:
     story_id: str
     items: list[dict]
     paths: list[str]
+
+
+@dataclass
+class Step:
+    """One agent session, as a prompt that needs no other file."""
+
+    kind: str  # build | verify
+    title: str
+    note: str
+    prompt: str
 
 
 def _size(text: str) -> int:
@@ -291,9 +310,13 @@ def _reading_list(task: Task, files: list[SpecFile], groups: list[CriteriaGroup]
     return [f for f in files if f.source in slugs or f.path in cited]
 
 
-def _task_file(task: Task, label: str, reading: list[SpecFile], paths: dict[int, str]) -> str:
+def _task_file(
+    task: Task, label: str, reading: list[SpecFile], paths: dict[int, str], *, inline: bool = False
+) -> str:
+    """The task as a bundle file, or `inline` without references to other files."""
+
     def ref(number: int) -> str:
-        return f"#{number} (`{paths[number]}`)" if number in paths else f"#{number}"
+        return f"#{number} (`{paths[number]}`)" if number in paths and not inline else f"#{number}"
 
     lines = [f"# Task {task.number}: {task.title}", "", f"**Category:** {task.category}"]
     if label:
@@ -301,13 +324,14 @@ def _task_file(task: Task, label: str, reading: list[SpecFile], paths: dict[int,
     lines.append(f"**Depends on:** {', '.join(map(ref, task.dependencies or [])) or 'none'}")
     if task.supersedes:
         lines.append(f"**Replaces:** {', '.join(map(ref, task.supersedes))} — remove what it built")
-    if reading:
+    if reading and not inline:
         lines += ["", f"## Read first ({_kb(sum(_size(f.text) for f in reading))})", ""]
         lines += [f"- `{f.path}`" for f in reading]
-    lines += [
-        "",
-        f"If this task touches an area those files do not cover, find it in `{INDEX_FILE}` and open just that file.",
-    ]
+    if not inline:
+        lines += [
+            "",
+            f"If this task touches an area those files do not cover, find it in `{INDEX_FILE}` and open just that file.",
+        ]
     if task.description.strip():
         lines += ["", "## What to do", "", task.description.strip()]
     if task.acceptance_criteria.strip():
@@ -331,8 +355,52 @@ anything is unmet, say so plainly — never claim success you did not verify.
 """
 
 
+_VERIFY_CRITERIA = """Every task is built. Check the result against the acceptance criteria below:
+for each one, find the code and the automated test that satisfy it, and
+implement or test whatever is missing. Make the full test suite pass. Report the
+file(s) and test(s) for each criterion. If anything is unmet, say so plainly —
+never claim success you did not verify.
+"""
+
+_VERIFY_RUBRIC = """Every task is built. Review the running UI against each item of the quality
+rubric below and fix what fails. Make the full test suite pass. Report how each
+item is met. If anything is unmet, say so plainly — never claim success you did
+not verify.
+"""
+
+_VERIFY_SUITE = """Every task is built and checked. Run the full test suite from a clean
+checkout, follow the README run steps exactly as written, and fix whatever
+fails. Report the results — never claim success you did not verify.
+"""
+
+
 def build_bundle(session: Session, project: Project) -> dict[str, str]:
     """Path -> text of every file in the bundle."""
+    return _assemble(session, project)[0]
+
+
+def build_steps(session: Session, project: Project) -> list[Step]:
+    """The bundle's open steps, in order, each as a self-contained prompt."""
+    return _assemble(session, project)[1]
+
+
+def _step_prompt(project: Project, number: int, total: int, body: str, specs: list[SpecFile]) -> str:
+    parts = [
+        STEP_INTRO.format(number=number, total=total),
+        STEP_ITERATION if project.iteration else STEP_FRESH,
+        f"**Project:** {project.name}",
+        STEP_WORKFLOW,
+        "Rules:\n" + BUILD_RULES.rstrip(),
+        "---",
+        body.strip(),
+    ]
+    if specs:
+        parts += ["---", "The parts of the approved specification this step needs:"]
+        parts += [f'<spec source="{f.source}">\n{f.text.strip()}\n</spec>' for f in specs]
+    return "\n\n".join(parts) + "\n"
+
+
+def _assemble(session: Session, project: Project) -> tuple[dict[str, str], list[Step]]:
     tasks = list(session.execute(select(Task).where(Task.project_id == project.id)).scalars())
     ordered = topological_order(tasks)
     superseded = superseded_map(tasks)
@@ -353,6 +421,7 @@ def build_bundle(session: Session, project: Project) -> dict[str, str]:
     steps: list[str] = []
     earlier: list[str] = []
     cited: set[str] = set()
+    sessions: list[tuple[str, str, str, str, list[SpecFile]]] = []  # kind, title, note, body, specs
     for t in ordered:
         reading = _reading_list(t, files, groups)
         if t.number not in superseded:
@@ -364,15 +433,23 @@ def build_bundle(session: Session, project: Project) -> dict[str, str]:
             earlier.append(f"- {entry} ({label})")
         else:
             steps.append(f"- [ ] {entry}")
+            body = _task_file(t, label, reading, paths, inline=True)
+            sessions.append(("build", f"Task {t.number}: {t.title}", "", body, reading))
 
     verify: list[str] = []
+    rubric_parts = 0
     for f in files:
         if f.source == CRITERIA_SLUG:
             note = "" if f.path in cited else " — no task cites this, look for gaps"
             verify.append(f"- [ ] Verify `{f.path}`{note}")
+            about = "acceptance criteria" if f.about == f.source else f.about
+            sessions.append(("verify", f"Check {about}", note.removeprefix(" — "), _VERIFY_CRITERIA, [f]))
         elif f.source == "quality-rubric.md":
             verify.append(f"- [ ] Verify `{f.path}`")
+            rubric_parts += 1
+            sessions.append(("verify", f"Check quality rubric, part {rubric_parts}", "", _VERIFY_RUBRIC, [f]))
     verify.append("- [ ] Full test suite passes and the README run steps work")
+    sessions.append(("verify", "Run the full test suite and README steps", "", _VERIFY_SUITE, []))
 
     progress = [
         f"# Progress: {project.name}",
@@ -408,7 +485,7 @@ def build_bundle(session: Session, project: Project) -> dict[str, str]:
         "Rules for every step:",
         BUILD_RULES.rstrip(),
     ]
-    return {
+    bundle = {
         START_FILE: "\n".join(start) + "\n",
         PROGRESS_FILE: "\n".join(progress) + "\n",
         **out,
@@ -416,6 +493,11 @@ def build_bundle(session: Session, project: Project) -> dict[str, str]:
         INDEX_FILE: _index(files),
         **{f.path: f.text for f in files},
     }
+    prompts = [
+        Step(kind, title, note, _step_prompt(project, n, len(sessions), body, specs))
+        for n, (kind, title, note, body, specs) in enumerate(sessions, start=1)
+    ]
+    return bundle, prompts
 
 
 def zip_bundle(files: dict[str, str]) -> bytes:

@@ -272,3 +272,24 @@ BUNDLE_WORKFLOW = """How to work — ONE STEP PER SESSION:
 
 If two files disagree, follow the task file and record the conflict in
 `handoff/PROGRESS.md`."""
+
+# D-048: the same steps as self-contained prompts, for copying out of the app
+# without the bundle. They carry their spec sections, so they name no files.
+STEP_INTRO = """You are a senior software engineer. This is step {number} of {total} in
+building an approved software project in this repository. Each step runs in its
+own session."""
+
+STEP_FRESH = """Earlier steps have already been built here; step 1 starts from an
+empty repository."""
+
+STEP_ITERATION = """This repository holds an EXISTING, already-delivered codebase,
+plus whatever earlier steps added. Do NOT scaffold a fresh app or re-implement
+what is already built. Where a task replaces an earlier one, remove what the
+earlier one built."""
+
+STEP_WORKFLOW = """- Look at the existing code and tests before you change anything.
+- Do ONLY this step. Other parts of the specification have their own steps.
+- Do not ask questions: the specification is final. If the step and the
+  specification below disagree, follow the step and say so in your report.
+- Run the tests, then STOP and report what you built, how to run the tests, and
+  anything unfinished."""

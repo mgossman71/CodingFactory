@@ -598,3 +598,8 @@ top of a prompt carried through all twelve tasks.
 - **Design documents were written blind to each other** and disagreed on the
   accent colour. Each now sees the earlier ones as binding, and brand/rubric
   have length targets. Prompt version 8 -> 9.
+- **Steps are readable in the app** (`/handoff/steps`, `/handoff/steps/{n}`):
+  downloading is an option, not a requirement. Each step there is a
+  self-contained prompt with its spec sections inlined and no references to
+  bundle files. Bundle and steps come from one assembly, so they cannot differ
+  in order or content.

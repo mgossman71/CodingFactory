@@ -17,6 +17,7 @@ from app.services.bundle import (
     START_FILE,
     VERIFY_FILE,
     build_bundle,
+    build_steps,
     render_criteria,
     split_markdown,
 )
@@ -217,17 +218,55 @@ def test_starter_prompt_stays_small(session):
     assert files["handoff/spec/original-idea.md"].count("long idea") == 2000
 
 
+# ---------- self-contained steps ----------
+
+
+def test_steps_carry_their_specs_and_name_no_bundle_files(session):
+    criteria = _criteria("AC-AUTH-01") + _criteria("AC-SEND-01")
+    project = _project(session, {
+        "architecture.md": "ARCH TEXT", "quality-rubric.md": "RUBRIC TEXT",
+        "acceptance-criteria.json": json.dumps(criteria),
+    }, [
+        {"number": 1, "title": "Login", "description": "do AC-AUTH-01", "category": "infra", "dependencies": [2]},
+        {"number": 2, "title": "Base", "category": "infra"},
+    ])
+    steps = build_steps(session, project)
+    assert [(s.kind, s.title) for s in steps] == [
+        ("build", "Task 2: Base"),
+        ("build", "Task 1: Login"),
+        ("verify", "Check AC-AUTH (1 criteria)"),
+        ("verify", "Check AC-SEND (1 criteria)"),
+        ("verify", "Check quality rubric, part 1"),
+        ("verify", "Run the full test suite and README steps"),
+    ]
+    login = steps[1].prompt
+    assert "step 2 of 6" in login and "ARCH TEXT" in login and "criterion AC-AUTH-01 holds" in login
+    assert "AC-SEND-01" not in login and "RUBRIC TEXT" not in login
+    assert steps[2].note == "" and "no task cites this" in steps[3].note
+    assert "criterion AC-SEND-01 holds" in steps[3].prompt and "RUBRIC TEXT" in steps[4].prompt
+    assert all("handoff/" not in s.prompt for s in steps)
+
+
+def test_change_request_steps_skip_delivered_tasks(session):
+    steps = build_steps(session, _project(session, {}, [
+        {"number": 1, "title": "Old"},
+        {"number": 2, "title": "New", "iteration": 1, "supersedes": [1]},
+    ], iteration=1))
+    assert [s.title for s in steps if s.kind == "build"] == ["Task 2: New"]
+    assert "EXISTING" in steps[0].prompt and "**Replaces:** #1 — remove what it built" in steps[0].prompt
+
+
 # ---------- API ----------
 
 
 def test_bundle_endpoints(env):
-    for name in ("bundle", "start"):
+    for name in ("bundle", "start", "steps", "steps/1"):
         assert env.client.get(f"/api/projects/nope/handoff/{name}").status_code == 404
     queue_discovery_replies(env, with_questions=False)
     queue_artifact_replies(env)
     pid = create_project(env)
     wait_for_state(env, pid, {ProjectState.AWAITING_APPROVAL})
-    for name in ("bundle", "start"):
+    for name in ("bundle", "start", "steps", "steps/1"):
         assert env.client.get(f"/api/projects/{pid}/handoff/{name}").status_code == 409
 
     with env.sessions() as s:
@@ -247,3 +286,11 @@ def test_bundle_endpoints(env):
     assert all(re.fullmatch(r"[A-Za-z0-9-]+(/[A-Za-z0-9-]+)*\.(md|json)", n) for n in names)
     start = env.client.get(f"/api/projects/{pid}/handoff/start").text
     assert archive.read(START_FILE).decode() == start
+
+    steps = env.client.get(f"/api/projects/{pid}/handoff/steps").json()
+    assert [s["number"] for s in steps] == list(range(1, len(steps) + 1))
+    for s in steps:
+        text = env.client.get(f"/api/projects/{pid}/handoff/steps/{s['number']}").text
+        assert len(text.encode()) == s["size"]
+    for bad in (0, len(steps) + 1):
+        assert env.client.get(f"/api/projects/{pid}/handoff/steps/{bad}").status_code == 404

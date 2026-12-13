@@ -157,6 +157,11 @@ export const api = {
   handoffText: (id: string) =>
     fetch(`/api/projects/${id}/handoff`).then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status))))),
   handoffUrl: (id: string) => `/api/projects/${id}/handoff`,
+  handoffSteps: (id: string) => req<HandoffStep[]>(`/api/projects/${id}/handoff/steps`),
+  handoffStepText: (id: string, number: number) =>
+    fetch(`/api/projects/${id}/handoff/steps/${number}`).then((r) =>
+      r.ok ? r.text() : Promise.reject(new Error(String(r.status))),
+    ),
   bundleStartText: (id: string) =>
     fetch(`/api/projects/${id}/handoff/start`).then((r) =>
       r.ok ? r.text() : Promise.reject(new Error(String(r.status))),
@@ -167,6 +172,14 @@ export const api = {
     req<Project>(`/api/projects/${id}/feedback`, { method: "POST", body: JSON.stringify({ content }) }),
   llmHealth: () => req<{ ok: boolean }>("/api/health/llm"),
 };
+
+export interface HandoffStep {
+  number: number;
+  kind: "build" | "verify";
+  title: string;
+  note: string;
+  size: number; // bytes
+}
 
 export const STATE_COLORS: Record<ProjectState, string> = {
   IDEA: "bg-slate-600",

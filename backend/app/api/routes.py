@@ -19,7 +19,7 @@ from ..models import (
     Task,
     WorkflowEvent,
 )
-from ..services.bundle import START_FILE, build_bundle, zip_bundle
+from ..services.bundle import START_FILE, build_bundle, build_steps, zip_bundle
 from ..services.discovery import add_message
 from ..services.handoff import HANDOFF_SLUG, current_content
 from ..services.review import build_review, current_rows
@@ -32,6 +32,7 @@ from .schemas import (
     ArtifactVersionOut,
     EventOut,
     FeedbackIn,
+    HandoffStepOut,
     MessageOut,
     ProjectCreate,
     ProjectDetail,
@@ -534,20 +535,21 @@ def get_handoff(project_id: str, request: Request, session: Session = Depends(ge
     )
 
 
-def _bundle_files(session: Session, project_id: str) -> dict[str, str]:
-    """D-048: built on request, so projects completed earlier have one too.
-    COMPLETED only: mid-change there is no approved spec + plan to split."""
+def _completed_project(session: Session, project_id: str) -> Project:
+    """D-048: bundle and steps are built on request, so projects completed
+    earlier have them too. COMPLETED only: mid-change there is no approved
+    spec + plan to split."""
     project = _get_project(session, project_id)
     if project.state != ProjectState.COMPLETED:
-        raise HTTPException(409, "the build bundle is available once the project is COMPLETED")
-    return build_bundle(session, project)
+        raise HTTPException(409, "the build steps are available once the project is COMPLETED")
+    return project
 
 
 @router.get("/projects/{project_id}/handoff/bundle")
 def get_handoff_bundle(project_id: str, session: Session = Depends(get_db)):
     """The build as a zip of small files, to unpack in the target repository."""
     return Response(
-        zip_bundle(_bundle_files(session, project_id)),
+        zip_bundle(build_bundle(session, _completed_project(session, project_id))),
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{project_id}-build-bundle.zip"'},
     )
@@ -556,7 +558,26 @@ def get_handoff_bundle(project_id: str, session: Session = Depends(get_db)):
 @router.get("/projects/{project_id}/handoff/start", response_class=PlainTextResponse)
 def get_handoff_start(project_id: str, session: Session = Depends(get_db)):
     """The bundle's starter prompt, for pasting into a fresh agent session."""
-    return PlainTextResponse(_bundle_files(session, project_id)[START_FILE])
+    return PlainTextResponse(build_bundle(session, _completed_project(session, project_id))[START_FILE])
+
+
+@router.get("/projects/{project_id}/handoff/steps", response_model=list[HandoffStepOut])
+def list_handoff_steps(project_id: str, session: Session = Depends(get_db)):
+    """The build's steps in order, without their text."""
+    steps = build_steps(session, _completed_project(session, project_id))
+    return [
+        HandoffStepOut(number=n, kind=s.kind, title=s.title, note=s.note, size=len(s.prompt.encode()))
+        for n, s in enumerate(steps, start=1)
+    ]
+
+
+@router.get("/projects/{project_id}/handoff/steps/{number}", response_class=PlainTextResponse)
+def get_handoff_step(project_id: str, number: int, session: Session = Depends(get_db)):
+    """One step as a self-contained prompt."""
+    steps = build_steps(session, _completed_project(session, project_id))
+    if not 1 <= number <= len(steps):
+        raise HTTPException(404, "no such step")
+    return PlainTextResponse(steps[number - 1].prompt)
 
 
 @router.get("/projects/{project_id}/events", response_model=list[EventOut])
