@@ -53,6 +53,28 @@ describe("HandoffTab", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("keeps the same prompt element on screen through refreshes, even failed ones", async () => {
+    const { rerender } = show();
+    const shown = await screen.findByText("FULL PROMPT");
+    shown.scrollTop = 120;
+    const refresh = (version: number) =>
+      rerender(<HandoffTab projectId="p1" state="COMPLETED" version={version} />);
+
+    vi.mocked(api.handoffText).mockReturnValue(new Promise(() => {})); // still loading
+    refresh(2);
+    expect(screen.getByText("FULL PROMPT")).toBe(shown);
+
+    vi.mocked(api.handoffText).mockRejectedValue(new Error("502"));
+    vi.mocked(api.bundleStartText).mockRejectedValue(new Error("502"));
+    refresh(3);
+    await waitFor(() => expect(api.handoffText).toHaveBeenCalledTimes(3));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.getByText("FULL PROMPT")).toBe(shown);
+    expect(shown.scrollTop).toBe(120);
+    expect(screen.queryByText(/Could not load/)).toBeNull();
+    expect((screen.getByText("Copy starter prompt") as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("keeps the single prompt usable when the starter prompt fails to load", async () => {
     vi.mocked(api.bundleStartText).mockRejectedValue(new Error("500"));
     show();

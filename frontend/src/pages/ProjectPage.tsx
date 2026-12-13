@@ -217,7 +217,7 @@ export default function ProjectPage() {
         />
       )}
       {tab === "tasks" && <TasksTab projectId={project.id} version={version} />}
-      {tab === "handoff" && <HandoffTab projectId={project.id} state={project.state} version={version} />}
+      {tab === "handoff" && <HandoffTab key={project.id} projectId={project.id} state={project.state} version={version} />}
       {tab === "activity" && <ActivityTab projectId={project.id} version={version} />}
     </div>
   );

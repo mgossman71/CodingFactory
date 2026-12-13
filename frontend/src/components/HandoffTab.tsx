@@ -32,18 +32,25 @@ export default function HandoffTab({
 
   useEffect(() => {
     if (state !== "COMPLETED") return;
+    // `version` bumps every few seconds. Keep the loaded text on screen while
+    // refetching: blanking it collapses the page and loses the scroll position.
+    // ProjectPage keys this tab by project, so a switch starts empty.
     let live = true;
-    setPrompt(null);
-    setStart(null);
-    setError("");
-    setStartError("");
     api
       .handoffText(projectId)
-      .then((text) => live && setPrompt(text))
+      .then((text) => {
+        if (!live) return;
+        setPrompt(text);
+        setError("");
+      })
       .catch((e) => live && setError(String(e)));
     api
       .bundleStartText(projectId)
-      .then((text) => live && setStart(text))
+      .then((text) => {
+        if (!live) return;
+        setStart(text);
+        setStartError("");
+      })
       .catch((e) => live && setStartError(String(e)));
     return () => {
       live = false;
@@ -95,16 +102,18 @@ export default function HandoffTab({
             {copied === "start" ? "Copied" : "Copy starter prompt"}
           </button>
         </div>
-        {startError && <p className="text-sm text-red-400">Could not load the starter prompt: {startError}</p>}
+        {start === null && startError && <p className="text-sm text-red-400">Could not load the starter prompt: {startError}</p>}
         {copyError && <p className="text-sm text-red-400">{copyError}</p>}
       </section>
 
       <section className="space-y-3 border-t border-slate-800 pt-4">
         <h3 className="text-sm font-semibold text-slate-300">Everything in one prompt</h3>
-        {error ? (
-          <p className="text-sm text-red-400">Could not load the handoff prompt: {error}</p>
-        ) : prompt === null ? (
-          <p className="text-sm text-slate-500">Loading the build prompt…</p>
+        {prompt === null ? (
+          error ? (
+            <p className="text-sm text-red-400">Could not load the handoff prompt: {error}</p>
+          ) : (
+            <p className="text-sm text-slate-500">Loading the build prompt…</p>
+          )
         ) : (
           <>
             <p className="text-sm text-slate-400">
