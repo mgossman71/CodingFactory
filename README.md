@@ -46,7 +46,8 @@ Full design rationale in `goal.md`; the original maximal spec is `goal-full.md`.
    COMPLETED.
 6. Open the **Build prompt** tab. The build is split into steps, each a
    self-contained prompt: open one, copy it, and paste it into a fresh agent
-   session in the target repository. Go in order, one session per step.
+   session in the target repository. Go in order, one session per step,
+   and tick each step off as it is finished (saved with the project).
 
    Or let the agent read the same steps from files:
    - **Download bundle (.zip)** and unzip it in the target repository (for a

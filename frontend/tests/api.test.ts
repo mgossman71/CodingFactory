@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, STATE_COLORS } from "../src/api";
 
 describe("api constants", () => {
@@ -23,5 +23,17 @@ describe("lifecycle api", () => {
     expect(typeof api.restart).toBe("function");
     expect(typeof api.deleteProject).toBe("function");
     expect(typeof api.renameProject).toBe("function");
+  });
+});
+
+describe("setHandoffStepDone", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("accepts the server's empty 204 reply", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(api.setHandoffStepDone("p1", "task-1", true)).resolves.toBeUndefined();
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/projects/p1/handoff/steps/task-1/done");
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: "PUT", body: '{"done":true}' });
   });
 });

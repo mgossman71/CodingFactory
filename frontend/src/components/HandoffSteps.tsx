@@ -69,6 +69,8 @@ export default function HandoffSteps({ projectId }: { projectId: string }) {
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [open, setOpen] = useState<number | null>(null);
+  const [saving, setSaving] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState("");
 
   useEffect(() => {
     let live = true;
@@ -82,6 +84,25 @@ export default function HandoffSteps({ projectId }: { projectId: string }) {
     };
   }, [projectId, attempt]);
 
+  async function setDone(step: HandoffStep, done: boolean) {
+    const mark = (value: boolean) =>
+      setSteps((all) => all && all.map((s) => (s.key === step.key ? { ...s, done: value } : s)));
+    setSaving(step.key);
+    setSaveError("");
+    mark(done);
+    try {
+      await api.setHandoffStepDone(projectId, step.key, done);
+    } catch (e) {
+      mark(!done);
+      setSaveError(`Could not save step ${step.number}: ${e}`);
+    } finally {
+      setSaving(null);
+    }
+  }
+
+  const doneCount = (steps ?? []).filter((s) => s.done).length;
+  const next = (steps ?? []).find((s) => !s.done);
+
   const group = (kind: HandoffStep["kind"], title: string) => {
     const items = (steps ?? []).filter((s) => s.kind === kind);
     if (items.length === 0) return null;
@@ -91,18 +112,31 @@ export default function HandoffSteps({ projectId }: { projectId: string }) {
         <ol className="rounded border border-slate-800 divide-y divide-slate-800">
           {items.map((s) => (
             <li key={s.number}>
-              <button
-                onClick={() => setOpen(open === s.number ? null : s.number)}
-                aria-expanded={open === s.number}
-                className="w-full flex items-baseline gap-3 px-3 py-2 text-left text-sm hover:bg-slate-800"
-              >
-                <span className="w-6 shrink-0 text-right text-slate-500">{s.number}</span>
-                <span className="min-w-0 flex-1 break-words text-slate-200">
-                  {s.title}
-                  {s.note && <span className="block text-xs text-amber-300">{s.note}</span>}
-                </span>
-                <span className="shrink-0 text-xs text-slate-500">{Math.max(1, Math.round(s.size / 1000))} KB</span>
-              </button>
+              <div className="flex items-start hover:bg-slate-800">
+                <label className="pl-3 py-2">
+                  <input
+                    type="checkbox"
+                    checked={s.done}
+                    disabled={saving !== null}
+                    onChange={(e) => setDone(s, e.target.checked)}
+                    aria-label={`Step ${s.number} done`}
+                    className="h-4 w-4 align-middle accent-emerald-600"
+                  />
+                </label>
+                <button
+                  onClick={() => setOpen(open === s.number ? null : s.number)}
+                  aria-expanded={open === s.number}
+                  className="min-w-0 flex-1 flex items-baseline gap-3 px-3 py-2 text-left text-sm"
+                >
+                  <span className="w-6 shrink-0 text-right text-slate-500">{s.number}</span>
+                  <span className={`min-w-0 flex-1 break-words ${s.done ? "text-slate-500 line-through" : "text-slate-200"}`}>
+                    {s.title}
+                    {s.note && !s.done && <span className="block text-xs text-amber-300">{s.note}</span>}
+                  </span>
+                  {s === next && <span className="shrink-0 text-xs font-semibold text-emerald-300">Next</span>}
+                  <span className="shrink-0 text-xs text-slate-500">{Math.max(1, Math.round(s.size / 1000))} KB</span>
+                </button>
+              </div>
               {open === s.number && (
                 <div className="px-3 pb-3">
                   <StepPrompt projectId={projectId} number={s.number} />
@@ -120,7 +154,7 @@ export default function HandoffSteps({ projectId }: { projectId: string }) {
       <h3 className="text-sm font-semibold text-emerald-300">Build in steps</h3>
       <p className="text-sm text-slate-400">
         Open a step, copy its prompt, and paste it into a fresh agent session in your project's repository. Go in order,
-        and start a new session for each step.
+        start a new session for each step, and tick each one off when the agent has finished it.
       </p>
       {error ? (
         <LoadError what="the steps" error={error} onRetry={() => setAttempt((a) => a + 1)} />
@@ -128,6 +162,10 @@ export default function HandoffSteps({ projectId }: { projectId: string }) {
         <p className="text-sm text-slate-500">Loading the steps…</p>
       ) : (
         <>
+          <p className="text-sm text-slate-300">
+            {doneCount === steps.length ? `All ${steps.length} steps done` : `${doneCount} of ${steps.length} steps done`}
+          </p>
+          {saveError && <p className="text-sm text-red-400">{saveError}</p>}
           {group("build", "Build")}
           {group("verify", "Check the result")}
         </>

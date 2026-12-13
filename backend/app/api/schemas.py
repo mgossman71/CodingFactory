@@ -154,8 +154,14 @@ class EventOut(BaseModel):
 
 
 class HandoffStepOut(BaseModel):
+    key: str
     number: int
     kind: str  # build | verify
     title: str
     note: str
     size: int  # bytes
+    done: bool
+
+
+class StepDoneIn(BaseModel):
+    done: bool

@@ -8,6 +8,7 @@ Deterministic (no LLM call), and nothing is summarized or dropped: whatever is
 not listed in a task is reachable through the spec index.
 """
 
+import hashlib
 import io
 import json
 import re
@@ -37,9 +38,14 @@ VERIFY_FILE = "handoff/tasks/final-verification.md"
 
 MAX_FILE_BYTES = 12_000
 _IDEA_EXCERPT = 600
+# Spec text checked in one verification session. Each criterion means finding
+# code and a test; rubric items are judged together from the running UI.
+_CRITERIA_STEP_BYTES = 18_000
+_RUBRIC_STEP_BYTES = 30_000
 
 CRITERIA_SLUG = "acceptance-criteria.json"
 STORIES_SLUG = "user-stories.json"
+RUBRIC_SLUG = "quality-rubric.md"
 
 # Spec documents a task must read, by category. Everything else is on demand.
 _ALWAYS = ("architecture.md",)
@@ -70,6 +76,7 @@ class CriteriaGroup:
 class Step:
     """One agent session, as a prompt that needs no other file."""
 
+    key: str  # stable identity: the task, or the iteration + content checked
     kind: str  # build | verify
     title: str
     note: str
@@ -136,12 +143,12 @@ def split_markdown(text: str, limit: int = MAX_FILE_BYTES) -> list[str]:
     return merged
 
 
-def _pack(blocks: list[str]) -> list[list[int]]:
-    """Indexes of consecutive blocks grouped into files under the limit."""
+def _pack(blocks: list[str], limit: int = MAX_FILE_BYTES) -> list[list[int]]:
+    """Indexes of consecutive blocks grouped under the limit."""
     out: list[list[int]] = []
     total = 0
     for i, block in enumerate(blocks):
-        if out and total + _size(block) <= MAX_FILE_BYTES:
+        if out and total + _size(block) <= limit:
             out[-1].append(i)
             total += _size(block)
         else:
@@ -342,9 +349,9 @@ def _task_file(
 _VERIFY = f"""# Final verification
 
 Every task is built. These steps check the result against the whole approved
-specification, one spec file per step so that each fits in a session.
+specification. Each step names the spec files to check.
 
-For the step's file:
+For those files:
 - **Acceptance criteria:** for each criterion, find the code and the automated
   test that satisfy it. Implement or test whatever is missing.
 - **Quality rubric:** review the running UI against each item and fix what fails.
@@ -368,8 +375,7 @@ item is met. If anything is unmet, say so plainly — never claim success you di
 not verify.
 """
 
-_VERIFY_SUITE = """Every task is built and checked. Run the full test suite from a clean
-checkout, follow the README run steps exactly as written, and fix whatever
+_VERIFY_SUITE = """Finally, run the full test suite from a clean checkout, follow the README run steps exactly as written, and fix whatever
 fails. Report the results — never claim success you did not verify.
 """
 
@@ -421,7 +427,7 @@ def _assemble(session: Session, project: Project) -> tuple[dict[str, str], list[
     steps: list[str] = []
     earlier: list[str] = []
     cited: set[str] = set()
-    sessions: list[tuple[str, str, str, str, list[SpecFile]]] = []  # kind, title, note, body, specs
+    sessions: list[tuple[str, str, str, str, str, list[SpecFile]]] = []  # key, kind, title, note, body, specs
     for t in ordered:
         reading = _reading_list(t, files, groups)
         if t.number not in superseded:
@@ -434,22 +440,36 @@ def _assemble(session: Session, project: Project) -> tuple[dict[str, str], list[
         else:
             steps.append(f"- [ ] {entry}")
             body = _task_file(t, label, reading, paths, inline=True)
-            sessions.append(("build", f"Task {t.number}: {t.title}", "", body, reading))
+            sessions.append((f"task-{t.number}", "build", f"Task {t.number}: {t.title}", "", body, reading))
+
+    checks: list[tuple[str, str, list[SpecFile]]] = []  # title, instructions, specs
+    for source, title, instructions, limit in (
+        (CRITERIA_SLUG, "Check acceptance criteria", _VERIFY_CRITERIA, _CRITERIA_STEP_BYTES),
+        (RUBRIC_SLUG, "Check quality rubric", _VERIFY_RUBRIC, _RUBRIC_STEP_BYTES),
+    ):
+        sources = [f for f in files if f.source == source]
+        parts = _pack([f.text for f in sources], limit)
+        for n, part in enumerate(parts, start=1):
+            numbered = f"{title}, part {n} of {len(parts)}" if len(parts) > 1 else title
+            checks.append((numbered, instructions, [sources[i] for i in part]))
+    if checks:
+        title, instructions, specs = checks[-1]
+        checks[-1] = (f"{title}, then the full test suite and README", f"{instructions}\n{_VERIFY_SUITE}", specs)
+    else:
+        checks.append(("Run the full test suite and README steps", _VERIFY_SUITE, []))
 
     verify: list[str] = []
-    rubric_parts = 0
-    for f in files:
-        if f.source == CRITERIA_SLUG:
-            note = "" if f.path in cited else " — no task cites this, look for gaps"
-            verify.append(f"- [ ] Verify `{f.path}`{note}")
-            about = "acceptance criteria" if f.about == f.source else f.about
-            sessions.append(("verify", f"Check {about}", note.removeprefix(" — "), _VERIFY_CRITERIA, [f]))
-        elif f.source == "quality-rubric.md":
-            verify.append(f"- [ ] Verify `{f.path}`")
-            rubric_parts += 1
-            sessions.append(("verify", f"Check quality rubric, part {rubric_parts}", "", _VERIFY_RUBRIC, [f]))
-    verify.append("- [ ] Full test suite passes and the README run steps work")
-    sessions.append(("verify", "Run the full test suite and README steps", "", _VERIFY_SUITE, []))
+    for title, instructions, specs in checks:
+        uncited = [f for f in specs if f.source == CRITERIA_SLUG and f.path not in cited]
+        verify.append(f"- [ ] {title}")
+        verify += [f"  - `{f.path}`{' — no task cites this, look for gaps' if f in uncited else ''}" for f in specs]
+        note = ""
+        if uncited:
+            note = "Includes requirements no build task mentions, so expect gaps"
+            listed = ", ".join(f.about for f in uncited)
+            instructions = f"{instructions}\nNo build task cites these, so look for gaps there first: {listed}.\n"
+        digest = hashlib.sha256("\0".join(f.text for f in specs).encode()).hexdigest()[:12]
+        sessions.append((f"check-{project.iteration}-{digest}", "verify", title, note, instructions, specs))
 
     progress = [
         f"# Progress: {project.name}",
@@ -494,8 +514,8 @@ def _assemble(session: Session, project: Project) -> tuple[dict[str, str], list[
         **{f.path: f.text for f in files},
     }
     prompts = [
-        Step(kind, title, note, _step_prompt(project, n, len(sessions), body, specs))
-        for n, (kind, title, note, body, specs) in enumerate(sessions, start=1)
+        Step(key, kind, title, note, _step_prompt(project, n, len(sessions), body, specs))
+        for n, (key, kind, title, note, body, specs) in enumerate(sessions, start=1)
     ]
     return bundle, prompts
 

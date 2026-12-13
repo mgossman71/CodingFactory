@@ -4,7 +4,7 @@ from collections.abc import Iterator
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import PlainTextResponse, Response
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from ..llm.gateway import LLMGateway
@@ -14,6 +14,7 @@ from ..models import (
     ApprovalDecision,
     Artifact,
     ArtifactVersion,
+    CompletedStep,
     Project,
     ProjectState,
     Task,
@@ -39,6 +40,7 @@ from .schemas import (
     ProjectOut,
     ProjectRename,
     ReviewOut,
+    StepDoneIn,
     TaskOut,
 )
 
@@ -171,6 +173,7 @@ async def restart_project(project_id: str, request: Request, session: Session = 
         session.delete(task)
     for approval in list(project.approvals):
         session.delete(approval)
+    project.completed_steps.clear()  # new task numbers would inherit old ticks
     # Event ids are SQLite rowids (no AUTOINCREMENT): deleting this project's
     # newest rows would let the next ids reuse them, behind any after_id cursor.
     # Pin the restart marker just past the old maximum so ids stay monotonic.
@@ -564,9 +567,14 @@ def get_handoff_start(project_id: str, session: Session = Depends(get_db)):
 @router.get("/projects/{project_id}/handoff/steps", response_model=list[HandoffStepOut])
 def list_handoff_steps(project_id: str, session: Session = Depends(get_db)):
     """The build's steps in order, without their text."""
-    steps = build_steps(session, _completed_project(session, project_id))
+    project = _completed_project(session, project_id)
+    steps = build_steps(session, project)
+    done = {c.step_key for c in project.completed_steps}
     return [
-        HandoffStepOut(number=n, kind=s.kind, title=s.title, note=s.note, size=len(s.prompt.encode()))
+        HandoffStepOut(
+            key=s.key, number=n, kind=s.kind, title=s.title, note=s.note,
+            size=len(s.prompt.encode()), done=s.key in done,
+        )
         for n, s in enumerate(steps, start=1)
     ]
 
@@ -578,6 +586,24 @@ def get_handoff_step(project_id: str, number: int, session: Session = Depends(ge
     if not 1 <= number <= len(steps):
         raise HTTPException(404, "no such step")
     return PlainTextResponse(steps[number - 1].prompt)
+
+
+@router.put("/projects/{project_id}/handoff/steps/{key}/done", status_code=204)
+def set_handoff_step_done(
+    project_id: str, key: str, payload: StepDoneIn, session: Session = Depends(get_db)
+):
+    """Tick or untick a step. By key, not number: a page left open across a
+    change request must not tick whatever step now has that number."""
+    project = _completed_project(session, project_id)
+    if key not in {s.key for s in build_steps(session, project)}:
+        raise HTTPException(404, "no such step")
+    if payload.done:
+        session.merge(CompletedStep(project_id=project.id, step_key=key))
+    else:
+        session.execute(
+            delete(CompletedStep).where(CompletedStep.project_id == project.id, CompletedStep.step_key == key)
+        )
+    session.commit()
 
 
 @router.get("/projects/{project_id}/events", response_model=list[EventOut])

@@ -234,17 +234,34 @@ def test_steps_carry_their_specs_and_name_no_bundle_files(session):
     assert [(s.kind, s.title) for s in steps] == [
         ("build", "Task 2: Base"),
         ("build", "Task 1: Login"),
-        ("verify", "Check AC-AUTH (1 criteria)"),
-        ("verify", "Check AC-SEND (1 criteria)"),
-        ("verify", "Check quality rubric, part 1"),
-        ("verify", "Run the full test suite and README steps"),
+        ("verify", "Check acceptance criteria"),
+        ("verify", "Check quality rubric, then the full test suite and README"),
     ]
     login = steps[1].prompt
-    assert "step 2 of 6" in login and "ARCH TEXT" in login and "criterion AC-AUTH-01 holds" in login
+    assert "step 2 of 4" in login and "ARCH TEXT" in login and "criterion AC-AUTH-01 holds" in login
     assert "AC-SEND-01" not in login and "RUBRIC TEXT" not in login
-    assert steps[2].note == "" and "no task cites this" in steps[3].note
-    assert "criterion AC-SEND-01 holds" in steps[3].prompt and "RUBRIC TEXT" in steps[4].prompt
+    assert steps[2].note and "look for gaps there first: AC-SEND (1 criteria)." in steps[2].prompt
+    assert "criterion AC-AUTH-01 holds" in steps[2].prompt and "criterion AC-SEND-01 holds" in steps[2].prompt
+    assert "RUBRIC TEXT" in steps[3].prompt and "README run steps" in steps[3].prompt
     assert all("handoff/" not in s.prompt for s in steps)
+
+
+def test_verification_is_a_few_steps_not_one_per_group(session):
+    criteria = [c for g in range(20) for c in _criteria(*(f"AC-G{g}-{n}" for n in range(6)))]
+    for c in criteria:
+        c["criterion"] += " x" * 100
+    steps = build_steps(session, _project(session, {"acceptance-criteria.json": json.dumps(criteria)}, []))
+    assert 2 <= len(steps) <= 3
+    assert all(any(c["criterion"] in s.prompt for s in steps) for c in criteria)
+
+
+def test_verification_keys_change_with_the_iteration(session):
+    """A change request reopens the checks; a task number is never reused."""
+    project = _project(session, {"acceptance-criteria.json": json.dumps(_criteria("AC-A-1"))}, [{"number": 1, "title": "T"}])
+    first = [s.key for s in build_steps(session, project)]
+    assert first == [s.key for s in build_steps(session, project)]
+    project.iteration = 1
+    assert build_steps(session, project)[-1].key not in first
 
 
 def test_change_request_steps_skip_delivered_tasks(session):
@@ -294,3 +311,23 @@ def test_bundle_endpoints(env):
         assert len(text.encode()) == s["size"]
     for bad in (0, len(steps) + 1):
         assert env.client.get(f"/api/projects/{pid}/handoff/steps/{bad}").status_code == 404
+
+    # ---- ticking steps off ----
+    def done() -> list[str]:
+        return [s["key"] for s in env.client.get(f"/api/projects/{pid}/handoff/steps").json() if s["done"]]
+
+    base = f"/api/projects/{pid}/handoff/steps"
+    assert done() == []
+    for _ in range(2):  # repeating it is harmless
+        assert env.client.put(f"{base}/task-1/done", json={"done": True}).status_code == 204
+    assert env.client.put(f"{base}/{steps[-1]['key']}/done", json={"done": True}).status_code == 204
+    assert done() == ["task-1", steps[-1]["key"]]
+    assert env.client.put(f"{base}/task-1/done", json={"done": False}).status_code == 204
+    assert done() == [steps[-1]["key"]]
+    assert env.client.put(f"{base}/task-99/done", json={"done": True}).status_code == 404
+
+    # Starting over reuses task numbers, so it must drop the ticks.
+    assert env.client.post(f"/api/projects/{pid}/restart").status_code == 200
+    with env.sessions() as s:
+        assert s.get(Project, pid).completed_steps == []
+    assert env.client.delete(f"/api/projects/{pid}").status_code == 204

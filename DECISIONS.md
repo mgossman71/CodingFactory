@@ -603,3 +603,11 @@ top of a prompt carried through all twelve tasks.
   self-contained prompt with its spec sections inlined and no references to
   bundle files. Bundle and steps come from one assembly, so they cannot differ
   in order or content.
+- **Verification is packed, not one step per criteria group.** The first version
+  made 23 checking steps for 12 build tasks, most with a handful of criteria.
+  Criteria now share steps up to 18 KB and the rubric up to 30 KB, and the full
+  test suite + README check joins the last one.
+- **Steps can be ticked off** (`completed_steps`, saved on the server). Steps are
+  derived, so a tick refers to a key: the task number, or iteration + a hash of
+  the checked text. A change request therefore reopens the checks while finished
+  tasks stay finished; starting over clears everything.

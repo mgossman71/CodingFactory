@@ -111,6 +111,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     const text = await resp.text();
     throw new Error(`${resp.status}: ${text.slice(0, 300)}`);
   }
+  if (resp.status === 204) return undefined as T; // no body to parse
   return resp.json() as Promise<T>;
 }
 
@@ -162,6 +163,8 @@ export const api = {
     fetch(`/api/projects/${id}/handoff/steps/${number}`).then((r) =>
       r.ok ? r.text() : Promise.reject(new Error(String(r.status))),
     ),
+  setHandoffStepDone: (id: string, key: string, done: boolean) =>
+    req<void>(`/api/projects/${id}/handoff/steps/${key}/done`, { method: "PUT", body: JSON.stringify({ done }) }),
   bundleStartText: (id: string) =>
     fetch(`/api/projects/${id}/handoff/start`).then((r) =>
       r.ok ? r.text() : Promise.reject(new Error(String(r.status))),
@@ -174,11 +177,13 @@ export const api = {
 };
 
 export interface HandoffStep {
+  key: string;
   number: number;
   kind: "build" | "verify";
   title: string;
   note: string;
   size: number; // bytes
+  done: boolean;
 }
 
 export const STATE_COLORS: Record<ProjectState, string> = {

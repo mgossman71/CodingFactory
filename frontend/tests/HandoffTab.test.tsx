@@ -12,6 +12,7 @@ vi.mock("../src/api", () => ({
     bundleStartText: vi.fn(),
     handoffSteps: vi.fn(),
     handoffStepText: vi.fn(),
+    setHandoffStepDone: vi.fn(),
     handoffUrl: (id: string) => `/api/projects/${id}/handoff`,
     bundleUrl: (id: string) => `/api/projects/${id}/handoff/bundle`,
   },
@@ -24,8 +25,8 @@ beforeEach(() => {
   vi.mocked(api.handoffText).mockResolvedValue("FULL PROMPT");
   vi.mocked(api.bundleStartText).mockResolvedValue("STARTER");
   vi.mocked(api.handoffSteps).mockResolvedValue([
-    { number: 1, kind: "build", title: "Task 1: Scaffold", note: "", size: 14_000 },
-    { number: 2, kind: "verify", title: "Check S04-send", note: "no task cites this, look for gaps", size: 5_000 },
+    { key: "task-1", number: 1, kind: "build", title: "Task 1: Scaffold", note: "", size: 14_000, done: false },
+    { key: "check-0-ab", number: 2, kind: "verify", title: "Check S04-send", note: "no task cites this, look for gaps", size: 5_000, done: false },
   ]);
   vi.mocked(api.handoffStepText).mockImplementation(async (_id, n) => `STEP ${n} PROMPT`);
   vi.mocked(copyText).mockResolvedValue(true);
@@ -55,6 +56,30 @@ describe("HandoffTab steps", () => {
 
     fireEvent.click(step);
     expect(screen.queryByText("STEP 1 PROMPT")).toBeNull();
+  });
+
+  it("ticks steps off, saves them, and points at the next one", async () => {
+    vi.mocked(api.setHandoffStepDone).mockResolvedValue(undefined);
+    show();
+    const box = (await screen.findByLabelText("Step 1 done")) as HTMLInputElement;
+    expect(screen.getByText("0 of 2 steps done")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Task 1.*Next/ })).toBeTruthy();
+    fireEvent.click(box);
+    await waitFor(() => expect(box.disabled).toBe(false));
+    expect(api.setHandoffStepDone).toHaveBeenCalledWith("p1", "task-1", true);
+    expect(box.checked).toBe(true);
+    expect(screen.getByText("1 of 2 steps done")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /S04-send.*Next/ })).toBeTruthy();
+    expect(api.handoffStepText).not.toHaveBeenCalled(); // ticking does not open the step
+  });
+
+  it("unticks the step again when saving fails", async () => {
+    vi.mocked(api.setHandoffStepDone).mockRejectedValue(new Error("500"));
+    show();
+    const box = (await screen.findByLabelText("Step 1 done")) as HTMLInputElement;
+    fireEvent.click(box);
+    await screen.findByText(/Could not save step 1/);
+    expect(box.checked).toBe(false);
   });
 
   it("offers a retry when the steps or a prompt fail to load", async () => {

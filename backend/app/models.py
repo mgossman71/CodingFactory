@@ -83,6 +83,19 @@ class Project(TimestampMixin, Base):
     approvals: Mapped[list["Approval"]] = relationship(
         back_populates="project", cascade="all, delete-orphan", order_by="Approval.created_at"
     )
+    completed_steps: Mapped[list["CompletedStep"]] = relationship(cascade="all, delete-orphan")
+
+
+class CompletedStep(TimestampMixin, Base):
+    """A build step the operator has ticked off (D-048). Steps are derived, not
+    stored, so this refers to one by its key (see bundle.Step)."""
+
+    __tablename__ = "completed_steps"
+
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
+    )
+    step_key: Mapped[str] = mapped_column(String(80), primary_key=True)
 
 
 class AgentMessage(TimestampMixin, Base):
